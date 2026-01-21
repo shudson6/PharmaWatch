@@ -1,8 +1,9 @@
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from enum import StrEnum
 import logging
 import os
+import traceback
 
 from dotenv import load_dotenv
 
@@ -64,9 +65,21 @@ def start():
 
     logger.info("Firing up ThreadPoolExecutor and scheduling jobs")
     executor = ThreadPoolExecutor(max_workers=3)
-    executor.submit(NewsAnalysisService.start)
-    executor.submit(NewsAnalysisService.queue_unsummarized_articles)
-    executor.submit(MonitoringService.start)
+    futures: list[tuple[str, Future]] = [
+        ("news", executor.submit(NewsAnalysisService.start)),
+        ("catchup", executor.submit(NewsAnalysisService.queue_unsummarized_articles)),
+        ("monitors", executor.submit(MonitoringService.start)),
+    ]
+    while any(f[1].running() for f in futures):
+        for f in [ft for ft in futures]:
+            if not f[1].running():
+                futures.remove(f)
+                try:
+                    print(f"{f[0]}: {f[1].result()}")
+                except Exception as e:
+                    print(f"{f[0]}: {f[1].exception()}")
+                    print("".join(traceback.TracebackException.from_exception(f[1].exception()).format()))
+                
 
     # wait til jobs are done, which will never happen since they're infinite loops :)
     executor.shutdown(wait=True)
