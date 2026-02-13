@@ -7,7 +7,7 @@ import traceback
 
 from dotenv import load_dotenv
 
-from services import MonitoringService, NewsAnalysisService
+from services import MonitoringService, NewsAnalysisService, PriceDataService
 
 load_dotenv()
 
@@ -64,11 +64,12 @@ def start():
     logger.info("Starting PharmaWatch")
 
     logger.info("Firing up ThreadPoolExecutor and scheduling jobs")
-    executor = ThreadPoolExecutor(max_workers=3)
+    executor = ThreadPoolExecutor(max_workers=4)
     futures: list[tuple[str, Future]] = [
         ("news", executor.submit(NewsAnalysisService.start)),
         ("catchup", executor.submit(NewsAnalysisService.queue_unsummarized_articles)),
         ("monitors", executor.submit(MonitoringService.start)),
+        ("price_updates", executor.submit(PriceDataService.start)),
     ]
     while any(f[1].running() for f in futures):
         for f in [ft for ft in futures]:

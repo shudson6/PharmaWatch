@@ -30,9 +30,16 @@ def get_price_history(symbol: str):
 
     Args:
         symbol (str): Stock symbol to retrieve price history for.
+
+    Query parameters:
+        cache (str): "true" (default) to use cache, "false" to fetch fresh from yfinance
     """
     logger.info(f"Received request for price history for symbol: {symbol}")
-    price_history = StockDataService.fetch_price_history(symbol.upper())
+
+    # Check cache parameter
+    use_cache = request.args.get('cache', 'true').lower() in ('true', '1', 'yes')
+
+    price_history = StockDataService.fetch_price_history(symbol.upper(), use_cache=use_cache)
     df = price_history[symbol.upper()].reset_index()
     df['Date'] = df['Date'].dt.strftime('%Y-%m-%d')
     logger.info(f"Returning {len(df)} price history records for symbol: {symbol}")
