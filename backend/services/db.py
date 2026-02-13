@@ -1,4 +1,5 @@
 """Collection of functions to write to and read from the database."""
+import datetime
 import os
 
 import psycopg2
@@ -217,3 +218,166 @@ def save_new_article_summary(pr_id, category, sentiment, summary, timestamp, mod
     conn.commit()
     cursor.close()
     return summary_id
+
+# ============================================================================
+# Price History Functions
+# ============================================================================
+
+def get_price_history(symbol: str, start_date: datetime.date = None,
+                     end_date: datetime.date = None) -> list[dict]:
+    """Retrieve price history for a symbol from the database.
+
+    Args:
+        symbol (str): Stock symbol
+        start_date (date, optional): Start date for range query
+        end_date (date, optional): End date for range query
+
+    Returns:
+        list[dict]: List of price records with keys: date, open, high, low, close, volume
+    """
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    # Build query based on date parameters
+    if start_date and end_date:
+        cursor.execute("""
+            SELECT date, open, high, low, close, volume
+            FROM investing.daily_price_history
+            WHERE symbol = %s AND date >= %s AND date <= %s
+            ORDER BY date ASC;
+        """, (symbol.upper().ljust(6), start_date, end_date))
+    elif start_date:
+        cursor.execute("""
+            SELECT date, open, high, low, close, volume
+            FROM investing.daily_price_history
+            WHERE symbol = %s AND date >= %s
+            ORDER BY date ASC;
+        """, (symbol.upper().ljust(6), start_date))
+    elif end_date:
+        cursor.execute("""
+            SELECT date, open, high, low, close, volume
+            FROM investing.daily_price_history
+            WHERE symbol = %s AND date <= %s
+            ORDER BY date ASC;
+        """, (symbol.upper().ljust(6), end_date))
+    else:
+        cursor.execute("""
+            SELECT date, open, high, low, close, volume
+            FROM investing.daily_price_history
+            WHERE symbol = %s
+            ORDER BY date ASC;
+        """, (symbol.upper().ljust(6),))
+
+    rows = cursor.fetchall()
+    cursor.close()
+    conn.close()
+
+    return [
+        {
+            "date": row[0],
+            "open": float(row[1]),
+            "high": float(row[2]),
+            "low": float(row[3]),
+            "close": float(row[4]),
+            "volume": int(row[5]),
+        }
+        for row in rows
+    ]
+
+def save_price_data(symbol: str, price_data: list[dict]) -> int:
+    """Save or update price data for a symbol.
+
+    Uses ON CONFLICT to handle duplicates - will update existing records.
+
+    Args:
+        symbol (str): Stock symbol
+        price_data (list[dict]): List of dicts with keys: date, open, high, low, close, volume
+
+    Returns:
+        int: Number of records inserted or updated
+    """
+    if not price_data:
+        return 0
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    # Prepare data for batch insert
+    # Symbol needs to be padded to 6 characters for CHAR(6) type
+    padded_symbol = symbol.upper().ljust(6)
+    values = [
+        (padded_symbol, item['date'], item['open'], item['high'],
+         item['low'], item['close'], item['volume'])
+        for item in price_data
+    ]
+
+    # Use execute_batch for better performance with many records
+    from psycopg2.extras import execute_batch
+
+    execute_batch(cursor, """
+        INSERT INTO investing.daily_price_history
+        (symbol, date, open, high, low, close, volume)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (symbol, date)
+        DO UPDATE SET
+            open = EXCLUDED.open,
+            high = EXCLUDED.high,
+            low = EXCLUDED.low,
+            close = EXCLUDED.close,
+            volume = EXCLUDED.volume;
+    """, values)
+
+    rows_affected = cursor.rowcount
+    conn.commit()
+    cursor.close()
+    conn.close()
+
+    return rows_affected
+
+def get_price_data_date_range(symbol: str) -> tuple[datetime.date | None, datetime.date | None]:
+    """Get the earliest and latest dates of stored price data for a symbol.
+
+    Args:
+        symbol (str): Stock symbol
+
+    Returns:
+        tuple: (earliest_date, latest_date) or (None, None) if no data exists
+    """
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT MIN(date), MAX(date)
+        FROM investing.daily_price_history
+        WHERE symbol = %s;
+    """, (symbol.upper().ljust(6),))
+
+    row = cursor.fetchone()
+    cursor.close()
+    conn.close()
+
+    if row and row[0] is not None:
+        return (row[0], row[1])
+    return (None, None)
+
+def get_all_symbols_with_price_data() -> list[str]:
+    """Get list of all symbols that have price data stored.
+
+    Returns:
+        list[str]: List of stock symbols
+    """
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT DISTINCT symbol
+        FROM investing.daily_price_history
+        ORDER BY symbol;
+    """)
+
+    rows = cursor.fetchall()
+    cursor.close()
+    conn.close()
+
+    # Strip padding from CHAR(6) type
+    return [row[0].strip() for row in rows]
